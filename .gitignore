@@ -19,3 +19,8 @@ Thumbs.db
 
 # MuJoCo が警告時に書き出すログ
 MUJOCO_LOG.TXT
+
+# ビューアの File パネルで書き出すファイル（付録A）
+MJMODEL.TXT
+MJDATA.TXT
+screenshot.png
