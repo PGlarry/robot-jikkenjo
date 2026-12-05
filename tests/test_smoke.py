@@ -257,3 +257,82 @@ def test_policy_mode_walks_with_author_policy(tmp_path, monkeypatch):
     assert len(lab.mode.log) == 1 and not lab.mode.down
     lab.mode.close()
     assert (tmp_path / "lab_pushes.csv").exists()
+
+
+def test_find_blobs_separates_touching_corners():
+    from jikkenjo.vision import find_blobs
+    mask = np.zeros((10, 10), bool)
+    mask[1:4, 1:4] = True  # 9 画素
+    mask[4:6, 4:6] = True  # 角だけで接する 4 画素（上下左右ではつながらない）
+    mask[8, 8] = True  # 1 画素
+    sizes = sorted(len(b) for b in find_blobs(mask, min_area=2))
+    assert sizes == [4, 9]
+
+
+def test_block_pose_of_rectangle():
+    from jikkenjo.vision import block_pose
+    xs, ys = np.meshgrid(np.linspace(-0.03, 0.03, 61), np.linspace(-0.015, 0.015, 31))
+    pts = np.stack([xs.ravel(), ys.ravel()], axis=1)
+    yaw = np.radians(30)
+    R = np.array([[np.cos(yaw), -np.sin(yaw)], [np.sin(yaw), np.cos(yaw)]])
+    center, est, length, width = block_pose(pts @ R.T + (0.5, -0.1))
+    assert np.allclose(center, (0.5, -0.1))
+    assert abs(est - yaw) < 1e-6
+    assert abs(length - 0.06) < 0.002 and abs(width - 0.03) < 0.002
+
+
+@needs_models
+def test_camera_finds_blocks_where_they_are():
+    import math
+    from jikkenjo.scene import load_model
+    from jikkenjo.sort import BLOCKS, look_pose
+    from jikkenjo.vision import Camera
+    m = load_model("sort.xml", "franka_emika_panda")
+    d = mujoco.MjData(m)
+    mujoco.mj_resetDataKeyframe(m, d, 0)
+    d.qpos[:7] = look_pose(m)
+    mujoco.mj_forward(m, d)
+    camera = Camera(m)
+    blocks = camera.find_blocks(d, camera.take(d))
+    camera.close()
+    assert sorted(b.color for b in blocks) == sorted(n[:-1] for n in BLOCKS)
+    for b in blocks:
+        nearest = min(math.dist(d.body(n).xpos[:2], (b.x, b.y)) for n in BLOCKS
+                      if n.startswith(b.color))
+        assert nearest < 0.002
+
+
+@needs_models
+def test_sort_mode_sorts_and_gives_up(monkeypatch):
+    from jikkenjo import keys
+    from jikkenjo.app import Lab
+    from jikkenjo.scene import load_model
+    from jikkenjo.sort import BLOCKS
+    from jikkenjo.sort_mode import SortMode
+
+    lab = Lab(load_model("sort.xml", "franka_emika_panda"), SortMode())
+    lab.handle_key(keys.KEY_7)
+    for _ in range(60 * 75):
+        lab.step_frame()
+    assert lab.mode.job is None
+    for name in BLOCKS:
+        x, y, z = lab.d.body(name).xpos
+        tray = lab.d.site(f"tray_{name[:-1]}").xpos
+        assert abs(x - tray[0]) < 0.05 and abs(y - tray[1]) < 0.06 and z < 0.03
+    assert lab.mode.image(lab.m, lab.d).shape == (240, 320, 3)
+
+    # グリッパーが閉じない（つかめない）ときは、2 回目であきらめて止まる
+    lab.handle_key(keys.KEY_8)
+    real = lab.mode.control
+
+    def never_grip(m, d):
+        real(m, d)
+        d.ctrl[7] = 255
+    monkeypatch.setattr(lab.mode, "control", never_grip)
+    lab.handle_key(keys.KEY_7)
+    for _ in range(60 * 150):
+        lab.step_frame()
+        if lab.mode.job is None:
+            break
+    assert lab.mode.job is None
+    lab.mode.close()

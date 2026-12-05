@@ -43,10 +43,14 @@ class ArmMode(Mode):
         self.rng = np.random.default_rng(seed)
 
     def reset(self, m, d):
-        self.m, self.d = m, d  # キー操作でブロックを置き直すときに使う
-        self.work = mujoco.MjData(m)  # 逆運動学の計算用
         self.cube = m.joint("cube").qposadr[0]  # ブロックの位置と向きが qpos のどこにあるか
         self.cube_v = m.joint("cube").dofadr[0]  # ブロックの速度が qvel のどこにあるか
+        self.reset_hand(m, d)
+
+    def reset_hand(self, m, d):
+        """指先の目標を、いまの指先の位置にする（第6章の仕分けモードでも使う）。"""
+        self.m, self.d = m, d  # キー操作でブロックを置き直すときに使う
+        self.work = mujoco.MjData(m)  # 逆運動学の計算用
         mujoco.mj_kinematics(m, d)
         p, _ = tcp_pose(m, d)
         self.yaw = 0.0

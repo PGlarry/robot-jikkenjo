@@ -5,9 +5,11 @@
   第3章  ArmMode（指先を逆運動学で動かし、物をつかんで置く）
   第4章  QuadMode（四足ロボットを手書きのトロットで歩かせる）
   第5章  PolicyMode（四足ロボットを、強化学習で学んだ方策で歩かせる）
+  第6章  SortMode（カメラで見て、ブロックを色ごとに仕分ける）
 """
 
 import mujoco
+import numpy as np
 
 
 class Mode:
@@ -30,6 +32,10 @@ class Mode:
 
     def on_push(self, speed: float, d: mujoco.MjData) -> None:
         """Enter でロボットを押した直後に呼ばれる。"""
+
+    def image(self, m: mujoco.MjModel, d: mujoco.MjData) -> np.ndarray | None:
+        """画面の右下に出す画像（高さ × 幅 × 3 の RGB）。出さないときは None。"""
+        return None
 
     def status(self, m: mujoco.MjModel, d: mujoco.MjData) -> str:
         """画面の左上に出す1行の状態表示（ASCII のみ）。"""

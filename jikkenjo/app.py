@@ -8,20 +8,23 @@
     Space      一時停止 / 再開
     Backspace  最初の状態に戻す
     Enter      ロボットをランダムな向きに押す
+    9          GIF の録画を始める / 止める（output/gif に保存）
     矢印キー   モードごとの操作（関節モードでは関節の選択と目標角度の変更、
                アームモードでは指先の移動、四足モードと方策モードでは速さと向きの変更。
-               PageUp/PageDown と数字キー 6〜8 も使う）
+               仕分けモードではアームモードと同じ。PageUp/PageDown と数字キー 6〜8 も使う）
     マウス     ドラッグで視点を回す。Ctrl を押しながら右ドラッグで物体を引っ張る
 """
 
 import queue
 import sys
 import time
+from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
 import mujoco
+import imageio.v3 as iio
 import mujoco.viewer
 import numpy as np
 
@@ -29,13 +32,18 @@ from . import keys
 from .arm_mode import ArmMode
 from .joint_mode import JointMode
 from .mode import Mode
+from .paths import OUTPUT
 from .paths import SCENES as SCENE_DIR
 from .paths import robot_dir
 from .policy_mode import PolicyMode
 from .quad_mode import QuadMode
 from .scene import load_model
+from .sort_mode import SortMode
 
 FPS = 60  # 画面の更新回数（1 秒あたり）
+GIF_FPS = 15  # GIF のコマ数（1 秒あたり）
+GIF_SIZE = (360, 480)  # GIF の高さと幅 [画素]
+GIF_MAX = 600  # GIF の最大のコマ数（40 秒分）。これを超えたら自動で止める
 
 
 @dataclass
@@ -64,14 +72,20 @@ SCENES = [
           robot_dir("unitree_go2") / "scene.xml", mode=QuadMode),
     Scene("go2rl", "四足ロボット Unitree Go2：方策モード（第5章）",
           robot_dir("unitree_go2") / "scene.xml", mode=PolicyMode),
+    Scene("sort", "Panda で色ごとに仕分ける：仕分けモード（第6章）", SCENE_DIR / "sort.xml",
+          robot="franka_emika_panda", mode=SortMode),
 ]
 
 
 class Lab:
     """1つのシーンを動かす。一時停止・リセット・押すの機能を持ち、動かし方はモードに任せる。"""
 
-    def __init__(self, model: mujoco.MjModel, mode: Mode | None = None, seed: int = 0):
+    def __init__(self, model: mujoco.MjModel, mode: Mode | None = None, seed: int = 0,
+                 name: str = "lab"):
         self.m = model
+        self.name = name  # GIF のファイル名に使う
+        self.frames: list[np.ndarray] | None = None  # 録画中のコマ（録画していないときは None）
+        self.recorder: mujoco.Renderer | None = None
         self.d = mujoco.MjData(model)
         self.mode = mode if mode is not None else Mode()
         self.paused = False
@@ -121,8 +135,46 @@ class Lab:
         elif key == keys.ENTER:
             self.push()
             print("押した！")
+        elif key == keys.KEY_9:
+            self.toggle_recording()
         else:
             self.mode.on_key(key)
+
+    def toggle_recording(self) -> None:
+        """GIF の録画を始める。録画中なら止めて、output/gif に保存する。"""
+        if self.frames is None:
+            self.frames = []
+            print("録画を始めます。もう一度 9 キーを押すと止めて保存します。")
+            return
+        frames, self.frames = self.frames, None
+        if not frames:
+            return
+        folder = OUTPUT / "gif"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"{self.name}_{datetime.now():%Y%m%d_%H%M%S}.gif"
+        iio.imwrite(path, np.array(frames), duration=1000 / GIF_FPS, loop=0)
+        print(f"録画を保存しました（{len(frames) / GIF_FPS:.1f} 秒）: {path}")
+
+    def record(self, viewer) -> None:
+        """録画中なら、ビューアと同じ視点で 1 コマ撮る。"""
+        if self.recorder is None:
+            self.recorder = mujoco.Renderer(self.m, *GIF_SIZE)
+        with viewer.lock():
+            self.recorder.update_scene(self.d, viewer.cam, viewer.opt)
+        self.frames.append(self.recorder.render())
+        if len(self.frames) >= GIF_MAX:
+            print("録画が長くなったので止めます。")
+            self.toggle_recording()
+
+    def show_image(self, viewer) -> None:
+        """モードが出す画像（第6章のカメラの映像など）を、画面の右下に重ねる。"""
+        image = self.mode.image(self.m, self.d)
+        rect = viewer.viewport  # 3D の画面が表示されている範囲
+        if image is None or rect is None:
+            return
+        h, w = image.shape[:2]
+        place = mujoco.MjrRect(rect.left + rect.width - w, rect.bottom, w, h)
+        viewer.set_images((place, image))
 
     # ---- 実行 ----
     def step_frame(self, seconds: float = 1.0 / FPS) -> None:
@@ -141,7 +193,7 @@ class Lab:
         """画面左上の表示（1行目: 状態、2行目: キー操作）。"""
         state = "PAUSED" if self.paused else f"t = {self.d.time:6.2f} s"
         status = self.mode.status(self.m, self.d)
-        help_ = "Space: pause  Backspace: reset  Enter: push"
+        help_ = "Space: pause  Backspace: reset  Enter: push  9: record GIF"
         if self.mode.help:
             help_ += "\n" + self.mode.help
         return (state + ("\n" + status if status else ""), help_)
@@ -149,7 +201,7 @@ class Lab:
     def run(self, max_seconds: float | None = None) -> None:
         """ビューアを開いて動かす。ウィンドウを閉じるか max_seconds 秒たつと終わる。"""
         start = last = time.perf_counter()
-        next_frame = start
+        next_frame = next_shot = start
         with mujoco.viewer.launch_passive(self.m, self.d, key_callback=self.on_key) as viewer:
             if self.mode.track:
                 # 歩き回るロボットを追いかけるカメラにする（マウスで視点も回せる）
@@ -172,8 +224,14 @@ class Lab:
                 if not self.paused:
                     self.step_frame(elapsed)
                 left, right = self.overlay()
+                if self.frames is not None:
+                    left += "\nREC"  # 録画中の印
                 viewer.set_texts((None, mujoco.mjtGridPos.mjGRID_TOPLEFT, left, right))
+                self.show_image(viewer)
                 viewer.sync()
+                if self.frames is not None and now >= next_shot:
+                    self.record(viewer)
+                    next_shot = now + 1.0 / GIF_FPS
                 if reset_again:
                     # ビューア自身も Backspace でリセットする（sync の中で全関節を 0 にする）。
                     # そのあとでもう一度リセットして、キーフレームの姿勢とモードの状態に戻す。
@@ -186,7 +244,12 @@ class Lab:
                     time.sleep(delay)
                 else:
                     next_frame = time.perf_counter()  # 計算が間に合わないときは追いかけない
-        self.mode.close()
+            if self.frames is not None:  # 録画中に閉じたら、そこまでを保存する
+                self.toggle_recording()
+            # 画像を作る道具は、ビューアが閉じる前に片づける
+            self.mode.close()
+            if self.recorder is not None:
+                self.recorder.close()
 
 
 def choose_scene(args: list[str]) -> Scene | None:
@@ -215,8 +278,8 @@ def main(args: list[str] | None = None) -> int:
         return 1
     mode = scene.mode()
     print(f"「{scene.title}」を開きます。")
-    print("Space: 一時停止  Backspace: リセット  Enter: 押す  （ウィンドウを閉じると終了）")
+    print("Space: 一時停止  Backspace: リセット  Enter: 押す  9: 録画  （ウィンドウを閉じると終了）")
     if mode.help:
         print(f"{mode.name}: {mode.help}")
-    Lab(load_model(scene.path, scene.robot), mode).run()
+    Lab(load_model(scene.path, scene.robot), mode, name=scene.name).run()
     return 0
