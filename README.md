@@ -4,19 +4,24 @@
 GPU もロボット実機も使わずに、Windows のノートパソコンで次のことを体験できる。
 
 - 単振り子とロボットアームの関節を PD 制御で動かす
-- ロボットアーム（Franka Panda）で箱をつかんで置く
+- ロボットアーム（Franka Panda）でブロックをつかんで置く
 - 四足ロボット（Unitree Go2）を手書きの歩容で歩かせ、キーボードで操作し、横から押して試す
 - 強化学習で Go2 に歩き方を学ばせ、手書きの歩容と比べる
 - カメラ画像で色を見分けて、ロボットに判断させる
 
 物理シミュレーションには [MuJoCo](https://mujoco.org/) を使う。
 
+![完成したロボット実験場：関節モード、アームモード、方策モード、仕分けモード](docs/lab.webp)
+
 ## 必要なもの
 
-- Windows 10/11（macOS・Linux でもおおむね動くが、本書の手順は Windows で確認している）
-- CPU 4 コア以上、メモリ 8 GB 以上を推奨（第5章の学習は、8 スレッドの CPU で 500 万ステップに 20 分〜1 時間程度）
+- Windows 10/11（macOS・Linux でも動くように書いているが、本書の手順は Windows でのみ確認している）
+- CPU 4 コア以上、メモリ 8 GB 以上、ディスクの空き 3 GB 程度。GPU は使わない
+  （第5章の学習は、ふつうのノートパソコンで 20 分〜1 時間ほど）
 - インターネット接続（ライブラリとロボットモデルのダウンロードに使う）
-- [uv](https://docs.astral.sh/uv/)（Python とライブラリの管理ツール）
+- [Git](https://git-scm.com/) と [uv](https://docs.astral.sh/uv/)（Python 本体とライブラリは uv が入れる）
+- Python の基礎知識：関数やクラス、NumPy を使ったプログラムを読み書きできること
+  （本書は Python の文法を説明しない）
 
 ## はじめかた
 
@@ -30,7 +35,10 @@ uv run python -m jikkenjo doctor     # 環境をチェックする
 uv run python -m jikkenjo            # 実験場を起動する
 ```
 
-第5章（強化学習）に入るときは、追加のライブラリを入れる（PyTorch CPU 版など、約 300 MB）。
+Git を使わない場合は、このページの「Code」ボタンから「Download ZIP」でダウンロードし、
+展開したフォルダ `robot-jikkenjo-main` を `robot-jikkenjo` に名前を変えてから、`cd` 以降を実行する。
+
+第5章（強化学習）に入るときは、追加のライブラリを入れる（PyTorch CPU 版など、約 600 MB）。
 
 ```powershell
 uv sync --extra rl
@@ -59,9 +67,10 @@ uv sync --extra rl
 jikkenjo/        実験場の本体（章を追うごとに機能が増えていく完成版）
   scenes/        本書で作ったシーン（床、箱、単振り子、仕分けの作業台など）
   policies/      著者が強化学習で学ばせた Go2 の方策（第5章。NumPy の重み）
-chapters/        各章のサンプルコード（本文の「リスト」に対応）
+chapters/        各章のサンプルコード（本文の「リスト」に対応。章ごとの説明は chapters/README.md）
   ch01/ … ch06/
 tests/           動作確認用のテスト
+docs/            この README の画像
 models/          ダウンロードしたロボットモデル（Git では管理しない）
 output/          実験のログや GIF の保存先（Git では管理しない）
 ```
