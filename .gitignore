@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# ダウンロードしたモデル（python -m jikkenjo fetch で取得）
+/models/
+
+# 実験の出力（ログ、GIF、学習済みモデル）
+/output/
+/runs/
+
+# OS・エディタ
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# MuJoCo が警告時に書き出すログ
+MUJOCO_LOG.TXT

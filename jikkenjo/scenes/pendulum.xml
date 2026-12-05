@@ -1,0 +1,40 @@
+<!-- 第2章：モーターつきの単振り子。PD 制御の練習台 -->
+<mujoco model="pendulum">
+  <option timestep="0.002" gravity="0 0 -9.81"/>
+
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+    <global azimuth="90" elevation="-10"/>
+  </visual>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3"
+             width="512" height="512" mark="edge" markrgb="0.8 0.8 0.8"/>
+    <material name="grid" texture="grid" texrepeat="4 4" texuniform="true" reflectance="0.1"/>
+    <texture name="sky" type="skybox" builtin="gradient" rgb1="0.4 0.6 0.8" rgb2="0 0 0"
+             width="512" height="512"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 3" dir="0 0 -1" directional="true"/>
+    <geom name="floor" type="plane" size="0 0 0.05" material="grid"/>
+
+    <!-- 支柱と軸受け（飾りなので、contype=0 conaffinity=0 で衝突しないようにする） -->
+    <geom name="post" type="cylinder" fromto="0 0.12 0  0 0.12 1.2" size="0.02" rgba="0.5 0.5 0.5 1"
+          contype="0" conaffinity="0"/>
+    <geom name="axle" type="cylinder" fromto="0 0.12 1.2  0 0 1.2" size="0.012" rgba="0.5 0.5 0.5 1"
+          contype="0" conaffinity="0"/>
+
+    <!-- 振り子：y 軸まわりに回る関節 hinge と、長さ 0.5 m の棒、先端のおもり -->
+    <body name="arm" pos="0 0 1.2">
+      <joint name="hinge" type="hinge" axis="0 1 0" damping="0.05"/>
+      <geom name="rod" type="capsule" fromto="0 0 0  0 0 -0.5" size="0.015" rgba="0.8 0.8 0.8 1" mass="0.1"/>
+      <geom name="bob" type="sphere" pos="0 0 -0.5" size="0.05" rgba="0.9 0.4 0.2 1" mass="1.0"/>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <!-- 関節に直接トルクをかけるモーター（単位 N·m、最大 ±10） -->
+    <motor name="motor" joint="hinge" gear="1" ctrlrange="-10 10" ctrllimited="true"/>
+  </actuator>
+</mujoco>

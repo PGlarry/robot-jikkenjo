@@ -1,0 +1,187 @@
+"""ロボット実験場の本体：シーンを選んで、MuJoCo のビューアで動かす。
+
+使い方:
+    uv run python -m jikkenjo              メニューからシーンを選ぶ
+    uv run python -m jikkenjo pendulum     シーン名を直接指定する
+
+キー操作（ビューアのウィンドウを選択した状態で押す）:
+    Space      一時停止 / 再開
+    Backspace  最初の状態に戻す
+    Enter      ロボットをランダムな向きに押す
+    マウス     ドラッグで視点を回す。Ctrl を押しながら右ドラッグで物体を引っ張る
+
+ビューアは英字キーをすべて表示の切り替え（W で針金表示など）に使っている。
+そのため実験場では英字キーを使わず、Space・Backspace・Enter・矢印キーを使う。
+"""
+
+import queue
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+import mujoco
+import mujoco.viewer
+import numpy as np
+
+from .paths import SCENES as SCENE_DIR
+from .paths import robot_dir
+from .scene import load_model
+
+# キーコード（GLFW の番号）。英字キーはビューアが使っているので避ける。
+KEY_SPACE = 32
+KEY_ENTER = 257
+KEY_BACKSPACE = 259
+KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_UP = 262, 263, 264, 265
+
+FPS = 60  # 画面の更新回数（1 秒あたり）
+
+
+@dataclass
+class Scene:
+    """メニューに並べるシーン1つ分の情報。"""
+
+    name: str  # コマンドで指定する短い名前
+    title: str  # メニューに表示する説明
+    path: Path  # MJCF ファイル
+    robot: str | None = None  # Menagerie のロボットを取り込むときのフォルダ名
+
+    def available(self) -> bool:
+        return self.path.exists()
+
+
+SCENES = [
+    Scene("box", "箱を落とす（第1章）", SCENE_DIR / "box_drop.xml"),
+    Scene("pendulum", "単振り子（第2章）", SCENE_DIR / "pendulum.xml"),
+    Scene("panda", "ロボットアーム Franka Panda（第2・3章）", robot_dir("franka_emika_panda") / "scene.xml"),
+    Scene("go2", "四足ロボット Unitree Go2（第4・5章）", robot_dir("unitree_go2") / "scene.xml"),
+]
+
+# controller(m, d) の形の関数。物理計算の1ステップごとに呼ばれ、d.ctrl を決める。
+Controller = Callable[[mujoco.MjModel, mujoco.MjData], None]
+
+
+class Lab:
+    """1つのシーンを動かす。一時停止・リセット・押すの機能を持つ。"""
+
+    def __init__(self, model: mujoco.MjModel, controller: Controller | None = None, seed: int = 0):
+        self.m = model
+        self.d = mujoco.MjData(model)
+        self.controller = controller
+        self.paused = False
+        self.rng = np.random.default_rng(seed)
+        # キーはビューアのスレッドから届くので、キューに入れて本体のループで処理する
+        self.keys: queue.Queue[int] = queue.Queue()
+        self.reset()
+
+    # ---- 操作 ----
+    def reset(self) -> None:
+        """最初の状態に戻す。キーフレーム（初期姿勢）があればそれを使う。"""
+        if self.m.nkey > 0:
+            mujoco.mj_resetDataKeyframe(self.m, self.d, 0)
+        else:
+            mujoco.mj_resetData(self.m, self.d)
+        mujoco.mj_forward(self.m, self.d)
+        self.frame_target = self.d.time
+
+    def push(self, speed: float = 1.0) -> None:
+        """ランダムな向きに押す（速度を一瞬で加える）。"""
+        if self.m.nv == 0:
+            return
+        if self.m.jnt_type[0] == mujoco.mjtJoint.mjJNT_FREE:
+            # 宙に浮いた物体やロボット：水平方向に speed [m/s] だけ速度を足す
+            angle = self.rng.uniform(0, 2 * np.pi)
+            self.d.qvel[0] += speed * np.cos(angle)
+            self.d.qvel[1] += speed * np.sin(angle)
+        else:
+            # 土台に固定されたもの（振り子やアーム）：各関節を回転方向に押す
+            self.d.qvel[:] += self.rng.uniform(-2.0, 2.0, self.m.nv) * speed
+
+    def on_key(self, key: int) -> None:
+        """ビューアから呼ばれる。ここでは記録するだけにする。"""
+        self.keys.put(key)
+
+    def handle_key(self, key: int) -> None:
+        if key == KEY_SPACE:
+            self.paused = not self.paused
+            print("一時停止" if self.paused else "再開")
+        elif key == KEY_BACKSPACE:
+            self.reset()
+            print("リセット")
+        elif key == KEY_ENTER:
+            self.push()
+            print("押した！")
+
+    # ---- 実行 ----
+    def step_frame(self, seconds: float = 1.0 / FPS) -> None:
+        """物理を seconds 秒だけ進める（ふつうは画面1コマ分）。
+
+        1コマ = 1/60 秒は、刻み 0.002 秒のちょうど倍数にならない。
+        そこで「この時刻まで進める」という目標を増やしていき、
+        シミュレーション時刻が目標に届くまで mj_step を繰り返す。
+        """
+        self.frame_target += seconds
+        while self.d.time < self.frame_target - 1e-9:
+            if self.controller is not None:
+                self.controller(self.m, self.d)
+            mujoco.mj_step(self.m, self.d)
+
+    def run(self, max_seconds: float | None = None) -> None:
+        """ビューアを開いて動かす。ウィンドウを閉じるか max_seconds 秒たつと終わる。"""
+        start = last = time.perf_counter()
+        next_frame = start
+        with mujoco.viewer.launch_passive(self.m, self.d, key_callback=self.on_key) as viewer:
+            while viewer.is_running():
+                now = time.perf_counter()
+                if max_seconds is not None and now - start > max_seconds:
+                    break
+                # 前のコマから実際にたった時間だけ物理を進める（画面の更新が遅れても実時間に合う）。
+                # 0.1 秒を上限にして、ウィンドウを動かしたときなどに一気に進みすぎないようにする。
+                elapsed, last = min(now - last, 0.1), now
+                while not self.keys.empty():
+                    self.handle_key(self.keys.get())
+                if not self.paused:
+                    self.step_frame(elapsed)
+                viewer.set_texts((None, mujoco.mjtGridPos.mjGRID_TOPLEFT,
+                                  "PAUSED" if self.paused else f"t = {self.d.time:6.2f} s",
+                                  "Space: pause  Backspace: reset  Enter: push"))
+                viewer.sync()
+                # 実時間に合わせる：次のコマの予定時刻まで待つ。
+                # 「1/60 秒ずつ待つ」と待ち時間の誤差が積み重なるので、予定時刻で管理する。
+                next_frame += 1.0 / FPS
+                delay = next_frame - time.perf_counter()
+                if delay > 0:
+                    time.sleep(delay)
+                else:
+                    next_frame = time.perf_counter()  # 計算が間に合わないときは追いかけない
+
+
+def choose_scene(args: list[str]) -> Scene | None:
+    if args:
+        for s in SCENES:
+            if s.name == args[0]:
+                return s
+        print(f"シーン '{args[0]}' はありません。")
+    print("ロボット実験場 ―― シーンを選んでください")
+    for i, s in enumerate(SCENES, 1):
+        mark = "" if s.available() else "  ※モデル未取得（python -m jikkenjo fetch）"
+        print(f"  {i}. {s.title}{mark}")
+    answer = input("番号> ").strip()
+    if not answer.isdigit() or not 1 <= int(answer) <= len(SCENES):
+        print("番号が正しくありません。")
+        return None
+    return SCENES[int(answer) - 1]
+
+
+def main(args: list[str] | None = None) -> int:
+    scene = choose_scene(sys.argv[1:] if args is None else args)
+    if scene is None:
+        return 1
+    if not scene.available():
+        print(f"{scene.path} がありません。先に uv run python -m jikkenjo fetch を実行してください。")
+        return 1
+    print(f"「{scene.title}」を開きます。")
+    print("Space: 一時停止  Backspace: リセット  Enter: 押す  （ウィンドウを閉じると終了）")
+    Lab(load_model(scene.path, scene.robot)).run()
+    return 0
