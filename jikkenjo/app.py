@@ -9,7 +9,8 @@
     Backspace  最初の状態に戻す
     Enter      ロボットをランダムな向きに押す
     矢印キー   モードごとの操作（関節モードでは関節の選択と目標角度の変更、
-               アームモードでは指先の移動。PageUp/PageDown と数字キー 6〜8 も使う）
+               アームモードでは指先の移動、四足モードでは速さと向きの変更。
+               PageUp/PageDown と数字キー 6〜8 も使う）
     マウス     ドラッグで視点を回す。Ctrl を押しながら右ドラッグで物体を引っ張る
 """
 
@@ -30,6 +31,7 @@ from .joint_mode import JointMode
 from .mode import Mode
 from .paths import SCENES as SCENE_DIR
 from .paths import robot_dir
+from .quad_mode import QuadMode
 from .scene import load_model
 
 FPS = 60  # 画面の更新回数（1 秒あたり）
@@ -57,7 +59,8 @@ SCENES = [
     Scene("arm2", "2 リンクアーム：関節モード（第3章）", SCENE_DIR / "arm2.xml", mode=JointMode),
     Scene("pick", "Panda でつかんで置く：アームモード（第3章）", SCENE_DIR / "pick.xml",
           robot="franka_emika_panda", mode=ArmMode),
-    Scene("go2", "四足ロボット Unitree Go2（第4・5章）", robot_dir("unitree_go2") / "scene.xml"),
+    Scene("go2", "四足ロボット Unitree Go2：四足モード（第4章）",
+          robot_dir("unitree_go2") / "scene.xml", mode=QuadMode),
 ]
 
 
@@ -85,10 +88,12 @@ class Lab:
         self.frame_target = self.d.time
         self.mode.reset(self.m, self.d)
 
-    def push(self, speed: float = 1.0) -> None:
-        """ランダムな向きに押す（速度を一瞬で加える）。"""
+    def push(self, speed: float | None = None) -> None:
+        """ランダムな向きに押す（速度を一瞬で加える）。強さはモードが決める。"""
         if self.m.nv == 0:
             return
+        if speed is None:
+            speed = self.mode.push_speed
         if self.m.jnt_type[0] == mujoco.mjtJoint.mjJNT_FREE:
             # 宙に浮いた物体やロボット：水平方向に speed [m/s] だけ速度を足す
             angle = self.rng.uniform(0, 2 * np.pi)
@@ -97,6 +102,7 @@ class Lab:
         else:
             # 土台に固定されたもの（振り子やアーム）：各関節を回転方向に押す
             self.d.qvel[:] += self.rng.uniform(-2.0, 2.0, self.m.nv) * speed
+        self.mode.on_push(speed, self.d)
 
     def on_key(self, key: int) -> None:
         """ビューアから呼ばれる。ここでは記録するだけにする。"""
@@ -142,6 +148,12 @@ class Lab:
         start = last = time.perf_counter()
         next_frame = start
         with mujoco.viewer.launch_passive(self.m, self.d, key_callback=self.on_key) as viewer:
+            if self.mode.track:
+                # 歩き回るロボットを追いかけるカメラにする（マウスで視点も回せる）
+                with viewer.lock():
+                    viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+                    viewer.cam.trackbodyid = self.m.body(self.mode.track).id
+                    viewer.cam.distance = 1.6
             while viewer.is_running():
                 now = time.perf_counter()
                 if max_seconds is not None and now - start > max_seconds:

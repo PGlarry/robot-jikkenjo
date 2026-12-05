@@ -36,7 +36,8 @@ DIRECTIONS = {
 
 class ArmMode(Mode):
     name = "アームモード"
-    help = "Arrows/PageUp/PageDown: move hand  6: gripper  7: auto pick & place  8: move block"
+    # 画面の幅に収まるよう 2 行に分ける
+    help = "Arrows, PageUp/PageDown: move hand\n6: gripper  7: auto pick & place  8: move block"
 
     def __init__(self, seed: int = 0):
         self.rng = np.random.default_rng(seed)

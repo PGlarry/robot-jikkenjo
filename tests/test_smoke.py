@@ -152,3 +152,56 @@ def test_arm_mode_moves_hand_and_picks_block():
 
     lab.handle_key(keys.BACKSPACE)
     assert lab.mode.seq is None and lab.d.time == 0.0
+
+
+def test_go2_leg_ik_inverts_fk():
+    from jikkenjo.quad import leg_fk, leg_ik
+
+    for side in (1, -1):
+        for p in [(0.0, side * 0.0955, -0.27), (0.08, side * 0.12, -0.22), (-0.1, side * 0.05, -0.3)]:
+            assert np.allclose(leg_fk(leg_ik(p, side), side), p, atol=1e-9)
+
+
+@needs_models
+def test_go2_leg_fk_matches_model():
+    from jikkenjo.quad import HIP_POS, LEGS, SIDE, leg_fk, load_go2
+
+    m, d = load_go2()
+    d.qpos[:7] = (0, 0, 0, 1, 0, 0, 0)  # 胴体を原点に、まっすぐ置く
+    d.qpos[7:19] = [0.2, 0.8, -1.5, -0.1, 1.0, -2.0, 0.3, 0.7, -1.2, 0.0, 1.1, -1.9]
+    mujoco.mj_kinematics(m, d)
+    for i, leg in enumerate(LEGS):
+        foot = HIP_POS[i] + leg_fk(d.qpos[7 + 3 * i:10 + 3 * i], SIDE[i])
+        assert np.linalg.norm(d.geom(leg).xpos - foot) < 0.003  # 足の球の位置のずれ 2 mm を許す
+
+
+@needs_models
+def test_quad_mode_walks_turns_and_stops(tmp_path, monkeypatch):
+    from jikkenjo import keys, quad_mode
+    from jikkenjo.app import Lab
+    from jikkenjo.quad import heading, load_go2
+
+    monkeypatch.setattr(quad_mode, "output_dir", lambda chapter: tmp_path)
+    m, _ = load_go2()
+    lab = Lab(m, quad_mode.QuadMode())
+    for _ in range(3):
+        lab.handle_key(keys.UP)  # 0.3 m/s
+    for _ in range(60 * 4):
+        lab.step_frame()
+    assert 0.9 < lab.d.qpos[0] < 1.4  # 0.3 m/s で約 4 秒（加速の分だけ少ない）
+    lab.handle_key(keys.KEY_6)
+    lab.handle_key(keys.LEFT)
+    lab.handle_key(keys.LEFT)  # その場で 0.6 rad/s で回る
+    for _ in range(60 * 3):
+        lab.step_frame()
+    assert heading(lab.d) > 60  # 3 秒で 103 度の指令。少なくとも 60 度は回る
+    lab.handle_key(keys.KEY_6)
+    for _ in range(60 * 2):
+        lab.step_frame()
+    assert not lab.mode.walking and not lab.mode.down
+    lab.push(1.5)
+    for _ in range(60 * 4):
+        lab.step_frame()
+    assert len(lab.mode.log) == 1
+    lab.mode.close()
+    assert (tmp_path / "lab_pushes.csv").exists()
