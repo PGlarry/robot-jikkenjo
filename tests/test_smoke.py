@@ -1,6 +1,7 @@
 """最低限の動作確認。uv run pytest で実行する。"""
 
 import mujoco
+import numpy as np
 import pytest
 
 from jikkenjo.paths import SCENES, robot_dir
@@ -106,3 +107,48 @@ def test_joint_mode_panda_moves_joint4():
         lab.step_frame()
     q4 = math.degrees(lab.d.qpos[3])
     assert abs(q4 - (-90.0 + 30.0)) < 1.0  # 位置サーボなので重力でわずかにずれる
+
+
+def test_arm2_fk_matches_formula():
+    import math
+
+    from jikkenjo.scene import load_model
+
+    m = load_model("arm2.xml")
+    d = mujoco.MjData(m)
+    d.qpos[:] = (math.radians(30), math.radians(60))
+    mujoco.mj_kinematics(m, d)
+    x = 0.30 * math.cos(math.radians(30)) + 0.25 * math.cos(math.radians(90))
+    y = 0.30 * math.sin(math.radians(30)) + 0.25 * math.sin(math.radians(90))
+    assert abs(d.site("hand").xpos[0] - x) < 1e-9
+    assert abs(d.site("hand").xpos[1] - y) < 1e-9
+
+
+@needs_models
+def test_arm_mode_moves_hand_and_picks_block():
+    from jikkenjo import keys
+    from jikkenjo.app import Lab
+    from jikkenjo.arm import tcp_pose
+    from jikkenjo.arm_mode import ArmMode
+    from jikkenjo.scene import load_model
+
+    lab = Lab(load_model("pick.xml", "franka_emika_panda"), ArmMode())
+    p0, _ = tcp_pose(lab.m, lab.d)
+    for _ in range(5):
+        lab.handle_key(keys.PAGE_DOWN)  # 10 cm 下げる
+    for _ in range(90):  # 1.5 秒
+        lab.step_frame()
+    p1, _ = tcp_pose(lab.m, lab.d)
+    assert abs((p0[2] - p1[2]) - 0.10) < 0.01
+
+    lab.handle_key(keys.KEY_8)  # ブロックを置き直してから
+    lab.handle_key(keys.KEY_7)  # 自動でつかんで置く
+    for _ in range(60 * 10):
+        lab.step_frame()
+    assert lab.mode.seq is None  # 手順が最後まで終わった
+    cube = lab.d.body("cube").xpos
+    goal = lab.d.site("goal").xpos
+    assert np.hypot(*(cube - goal)[:2]) < 0.02 and cube[2] < 0.03
+
+    lab.handle_key(keys.BACKSPACE)
+    assert lab.mode.seq is None and lab.d.time == 0.0

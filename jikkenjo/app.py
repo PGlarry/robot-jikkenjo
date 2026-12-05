@@ -8,7 +8,8 @@
     Space      一時停止 / 再開
     Backspace  最初の状態に戻す
     Enter      ロボットをランダムな向きに押す
-    矢印キー   モードごとの操作（関節モードでは関節の選択と目標角度の変更）
+    矢印キー   モードごとの操作（関節モードでは関節の選択と目標角度の変更、
+               アームモードでは指先の移動。PageUp/PageDown と数字キー 6〜8 も使う）
     マウス     ドラッグで視点を回す。Ctrl を押しながら右ドラッグで物体を引っ張る
 """
 
@@ -24,6 +25,7 @@ import mujoco.viewer
 import numpy as np
 
 from . import keys
+from .arm_mode import ArmMode
 from .joint_mode import JointMode
 from .mode import Mode
 from .paths import SCENES as SCENE_DIR
@@ -44,7 +46,7 @@ class Scene:
     mode: Callable[[], Mode] = field(default=Mode)  # このシーンで使うモードを作る関数
 
     def available(self) -> bool:
-        return self.path.exists()
+        return self.path.exists() and (self.robot is None or robot_dir(self.robot).exists())
 
 
 SCENES = [
@@ -52,6 +54,9 @@ SCENES = [
     Scene("pendulum", "単振り子：関節モード（第2章）", SCENE_DIR / "pendulum.xml", mode=JointMode),
     Scene("panda", "ロボットアーム Franka Panda：関節モード（第2章）",
           robot_dir("franka_emika_panda") / "scene.xml", mode=JointMode),
+    Scene("arm2", "2 リンクアーム：関節モード（第3章）", SCENE_DIR / "arm2.xml", mode=JointMode),
+    Scene("pick", "Panda でつかんで置く：アームモード（第3章）", SCENE_DIR / "pick.xml",
+          robot="franka_emika_panda", mode=ArmMode),
     Scene("go2", "四足ロボット Unitree Go2（第4・5章）", robot_dir("unitree_go2") / "scene.xml"),
 ]
 
@@ -144,13 +149,20 @@ class Lab:
                 # 前のコマから実際にたった時間だけ物理を進める（画面の更新が遅れても実時間に合う）。
                 # 0.1 秒を上限にして、ウィンドウを動かしたときなどに一気に進みすぎないようにする。
                 elapsed, last = min(now - last, 0.1), now
+                reset_again = False
                 while not self.keys.empty():
-                    self.handle_key(self.keys.get())
+                    key = self.keys.get()
+                    self.handle_key(key)
+                    reset_again |= key == keys.BACKSPACE
                 if not self.paused:
                     self.step_frame(elapsed)
                 left, right = self.overlay()
                 viewer.set_texts((None, mujoco.mjtGridPos.mjGRID_TOPLEFT, left, right))
                 viewer.sync()
+                if reset_again:
+                    # ビューア自身も Backspace でリセットする（sync の中で全関節を 0 にする）。
+                    # そのあとでもう一度リセットして、キーフレームの姿勢とモードの状態に戻す。
+                    self.reset()
                 # 実時間に合わせる：次のコマの予定時刻まで待つ。
                 # 「1/60 秒ずつ待つ」と待ち時間の誤差が積み重なるので、予定時刻で管理する。
                 next_frame += 1.0 / FPS

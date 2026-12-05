@@ -1,0 +1,45 @@
+<!-- 第3章：水平面で動く 2 リンクのアーム。順運動学と逆運動学の練習台 -->
+<mujoco model="arm2">
+  <option timestep="0.002" gravity="0 0 -9.81"/>
+
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+    <global azimuth="90" elevation="-70"/>
+  </visual>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3"
+             width="512" height="512" mark="edge" markrgb="0.8 0.8 0.8"/>
+    <material name="grid" texture="grid" texrepeat="10 10" texuniform="true" reflectance="0.1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 3" dir="0 0 -1" directional="true"/>
+    <geom name="floor" type="plane" size="1 1 0.05" material="grid"/>
+    <geom name="base" type="cylinder" size="0.04 0.025" pos="0 0 0.025" rgba="0.5 0.5 0.5 1"/>
+
+    <!-- 根元の関節 joint1（z 軸まわり）と、長さ 0.30 m のリンク 1 -->
+    <body name="link1" pos="0 0 0.06">
+      <joint name="joint1" type="hinge" axis="0 0 1" damping="0.5"/>
+      <geom type="capsule" fromto="0 0 0 0.30 0 0" size="0.02" rgba="0.8 0.8 0.8 1"/>
+      <!-- ひじの関節 joint2 と、長さ 0.25 m のリンク 2 -->
+      <body name="link2" pos="0.30 0 0">
+        <joint name="joint2" type="hinge" axis="0 0 1" damping="0.5" range="-170 170"/>
+        <geom type="capsule" fromto="0 0 0 0.25 0 0" size="0.015" rgba="0.9 0.6 0.2 1"/>
+        <!-- 手先の位置を表す目印（site）。計算でここの位置を求める -->
+        <site name="hand" pos="0.25 0 0" size="0.02" rgba="1 1 0 1"/>
+      </body>
+    </body>
+
+    <!-- 手先を動かしたい場所の目印（mocap ボディは物理の影響を受けず、プログラムから動かせる） -->
+    <body name="target" mocap="true" pos="0.30 0.25 0.06">
+      <geom type="sphere" size="0.025" rgba="0.2 0.9 0.2 0.5" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <!-- 位置サーボ：指令した角度に PD 制御で合わせる（第2章の Panda と同じしくみ） -->
+    <position name="servo1" joint="joint1" kp="10" kv="1.5"/>
+    <position name="servo2" joint="joint2" kp="10" kv="1.5"/>
+  </actuator>
+</mujoco>
