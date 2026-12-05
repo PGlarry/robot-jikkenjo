@@ -3,7 +3,7 @@
 本文の「リスト」に対応するコードである。リポジトリのルートで実行する。
 
 ```powershell
-uv run python chapters/ch01/drop_box.py
+uv run python chapters/ch01/list1_1_drop_box.py
 ```
 
 | 章 | 内容 | 実験場に加わる機能 |

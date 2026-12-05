@@ -8,12 +8,12 @@
 """
 
 import hashlib
+import http.client
 import json
 import socket
 import sys
 import time
 import urllib.request
-from pathlib import Path
 
 from .paths import MENAGERIE
 
@@ -29,6 +29,9 @@ ROBOTS = {
 # 本書では使わないファイル（MJX 用の別バージョンと画像）
 SKIP_WORDS = ("mjx",)
 SKIP_SUFFIXES = (".png",)
+
+# ネットワークの失敗（つながらない、応答が途中で切れた、など）
+NETWORK_ERRORS = (OSError, http.client.HTTPException)
 
 
 _original_getaddrinfo = socket.getaddrinfo
@@ -52,7 +55,7 @@ def _get(url: str, retries: int = 4) -> bytes:
             req = urllib.request.Request(url, headers={"User-Agent": "jikkenjo-fetch"})
             with urllib.request.urlopen(req, timeout=60) as r:
                 return r.read()
-        except OSError as e:
+        except NETWORK_ERRORS as e:
             if attempt == retries:
                 raise
             print(f"  再試行 {attempt}/{retries - 1}: {e}")
@@ -88,7 +91,7 @@ def fetch(force: bool = False) -> int:
     print(f"保存先: {MENAGERIE}")
     try:
         files = list_files()
-    except OSError as e:
+    except NETWORK_ERRORS as e:
         print(f"ファイル一覧を取得できませんでした: {e}")
         print("ネットワーク接続を確認して、もう一度実行してください。")
         return 1
@@ -101,7 +104,12 @@ def fetch(force: bool = False) -> int:
             continue
         url = f"https://raw.githubusercontent.com/{REPO}/{COMMIT}/{item['path']}"
         print(f"[{i}/{len(files)}] {item['path']}")
-        data = _get(url)
+        try:
+            data = _get(url)
+        except NETWORK_ERRORS as e:
+            print(f"取得できませんでした: {e}")
+            print("もう一度実行すると、取得済みのファイルを飛ばして続きから取得します。")
+            return 1
         if _git_blob_sha(data) != item["sha"]:
             print(f"  ハッシュが一致しません。もう一度実行してください: {item['path']}")
             return 1

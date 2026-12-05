@@ -62,7 +62,8 @@ class Scene:
 
 SCENES = [
     Scene("box", "箱を落とす（第1章）", SCENE_DIR / "box_drop.xml"),
-    Scene("pendulum", "単振り子：関節モード（第2章）", SCENE_DIR / "pendulum.xml", mode=JointMode),
+    Scene("pendulum", "単振り子：関節モード（第2章）", SCENE_DIR / "pendulum.xml",
+          mode=JointMode),
     Scene("panda", "ロボットアーム Franka Panda：関節モード（第2章）",
           robot_dir("franka_emika_panda") / "scene.xml", mode=JointMode),
     Scene("arm2", "2 リンクアーム：関節モード（第3章）", SCENE_DIR / "arm2.xml", mode=JointMode),
