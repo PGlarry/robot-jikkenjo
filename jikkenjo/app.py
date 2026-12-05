@@ -8,16 +8,14 @@
     Space      一時停止 / 再開
     Backspace  最初の状態に戻す
     Enter      ロボットをランダムな向きに押す
+    矢印キー   モードごとの操作（関節モードでは関節の選択と目標角度の変更）
     マウス     ドラッグで視点を回す。Ctrl を押しながら右ドラッグで物体を引っ張る
-
-ビューアは英字キーをすべて表示の切り替え（W で針金表示など）に使っている。
-そのため実験場では英字キーを使わず、Space・Backspace・Enter・矢印キーを使う。
 """
 
 import queue
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -25,15 +23,12 @@ import mujoco
 import mujoco.viewer
 import numpy as np
 
+from . import keys
+from .joint_mode import JointMode
+from .mode import Mode
 from .paths import SCENES as SCENE_DIR
 from .paths import robot_dir
 from .scene import load_model
-
-# キーコード（GLFW の番号）。英字キーはビューアが使っているので避ける。
-KEY_SPACE = 32
-KEY_ENTER = 257
-KEY_BACKSPACE = 259
-KEY_RIGHT, KEY_LEFT, KEY_DOWN, KEY_UP = 262, 263, 264, 265
 
 FPS = 60  # 画面の更新回数（1 秒あたり）
 
@@ -46,6 +41,7 @@ class Scene:
     title: str  # メニューに表示する説明
     path: Path  # MJCF ファイル
     robot: str | None = None  # Menagerie のロボットを取り込むときのフォルダ名
+    mode: Callable[[], Mode] = field(default=Mode)  # このシーンで使うモードを作る関数
 
     def available(self) -> bool:
         return self.path.exists()
@@ -53,22 +49,20 @@ class Scene:
 
 SCENES = [
     Scene("box", "箱を落とす（第1章）", SCENE_DIR / "box_drop.xml"),
-    Scene("pendulum", "単振り子（第2章）", SCENE_DIR / "pendulum.xml"),
-    Scene("panda", "ロボットアーム Franka Panda（第2・3章）", robot_dir("franka_emika_panda") / "scene.xml"),
+    Scene("pendulum", "単振り子：関節モード（第2章）", SCENE_DIR / "pendulum.xml", mode=JointMode),
+    Scene("panda", "ロボットアーム Franka Panda：関節モード（第2章）",
+          robot_dir("franka_emika_panda") / "scene.xml", mode=JointMode),
     Scene("go2", "四足ロボット Unitree Go2（第4・5章）", robot_dir("unitree_go2") / "scene.xml"),
 ]
 
-# controller(m, d) の形の関数。物理計算の1ステップごとに呼ばれ、d.ctrl を決める。
-Controller = Callable[[mujoco.MjModel, mujoco.MjData], None]
-
 
 class Lab:
-    """1つのシーンを動かす。一時停止・リセット・押すの機能を持つ。"""
+    """1つのシーンを動かす。一時停止・リセット・押すの機能を持ち、動かし方はモードに任せる。"""
 
-    def __init__(self, model: mujoco.MjModel, controller: Controller | None = None, seed: int = 0):
+    def __init__(self, model: mujoco.MjModel, mode: Mode | None = None, seed: int = 0):
         self.m = model
         self.d = mujoco.MjData(model)
-        self.controller = controller
+        self.mode = mode if mode is not None else Mode()
         self.paused = False
         self.rng = np.random.default_rng(seed)
         # キーはビューアのスレッドから届くので、キューに入れて本体のループで処理する
@@ -84,6 +78,7 @@ class Lab:
             mujoco.mj_resetData(self.m, self.d)
         mujoco.mj_forward(self.m, self.d)
         self.frame_target = self.d.time
+        self.mode.reset(self.m, self.d)
 
     def push(self, speed: float = 1.0) -> None:
         """ランダムな向きに押す（速度を一瞬で加える）。"""
@@ -103,15 +98,17 @@ class Lab:
         self.keys.put(key)
 
     def handle_key(self, key: int) -> None:
-        if key == KEY_SPACE:
+        if key == keys.SPACE:
             self.paused = not self.paused
             print("一時停止" if self.paused else "再開")
-        elif key == KEY_BACKSPACE:
+        elif key == keys.BACKSPACE:
             self.reset()
             print("リセット")
-        elif key == KEY_ENTER:
+        elif key == keys.ENTER:
             self.push()
             print("押した！")
+        else:
+            self.mode.on_key(key)
 
     # ---- 実行 ----
     def step_frame(self, seconds: float = 1.0 / FPS) -> None:
@@ -123,9 +120,17 @@ class Lab:
         """
         self.frame_target += seconds
         while self.d.time < self.frame_target - 1e-9:
-            if self.controller is not None:
-                self.controller(self.m, self.d)
+            self.mode.control(self.m, self.d)
             mujoco.mj_step(self.m, self.d)
+
+    def overlay(self) -> tuple[str, str]:
+        """画面左上の表示（1行目: 状態、2行目: キー操作）。"""
+        state = "PAUSED" if self.paused else f"t = {self.d.time:6.2f} s"
+        status = self.mode.status(self.m, self.d)
+        help_ = "Space: pause  Backspace: reset  Enter: push"
+        if self.mode.help:
+            help_ += "\n" + self.mode.help
+        return (state + ("\n" + status if status else ""), help_)
 
     def run(self, max_seconds: float | None = None) -> None:
         """ビューアを開いて動かす。ウィンドウを閉じるか max_seconds 秒たつと終わる。"""
@@ -143,9 +148,8 @@ class Lab:
                     self.handle_key(self.keys.get())
                 if not self.paused:
                     self.step_frame(elapsed)
-                viewer.set_texts((None, mujoco.mjtGridPos.mjGRID_TOPLEFT,
-                                  "PAUSED" if self.paused else f"t = {self.d.time:6.2f} s",
-                                  "Space: pause  Backspace: reset  Enter: push"))
+                left, right = self.overlay()
+                viewer.set_texts((None, mujoco.mjtGridPos.mjGRID_TOPLEFT, left, right))
                 viewer.sync()
                 # 実時間に合わせる：次のコマの予定時刻まで待つ。
                 # 「1/60 秒ずつ待つ」と待ち時間の誤差が積み重なるので、予定時刻で管理する。
@@ -155,6 +159,7 @@ class Lab:
                     time.sleep(delay)
                 else:
                     next_frame = time.perf_counter()  # 計算が間に合わないときは追いかけない
+        self.mode.close()
 
 
 def choose_scene(args: list[str]) -> Scene | None:
@@ -181,7 +186,10 @@ def main(args: list[str] | None = None) -> int:
     if not scene.available():
         print(f"{scene.path} がありません。先に uv run python -m jikkenjo fetch を実行してください。")
         return 1
+    mode = scene.mode()
     print(f"「{scene.title}」を開きます。")
     print("Space: 一時停止  Backspace: リセット  Enter: 押す  （ウィンドウを閉じると終了）")
-    Lab(load_model(scene.path, scene.robot)).run()
+    if mode.help:
+        print(f"{mode.name}: {mode.help}")
+    Lab(load_model(scene.path, scene.robot), mode).run()
     return 0
