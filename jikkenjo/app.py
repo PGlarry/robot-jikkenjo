@@ -9,7 +9,7 @@
     Backspace  最初の状態に戻す
     Enter      ロボットをランダムな向きに押す
     矢印キー   モードごとの操作（関節モードでは関節の選択と目標角度の変更、
-               アームモードでは指先の移動、四足モードでは速さと向きの変更。
+               アームモードでは指先の移動、四足モードと方策モードでは速さと向きの変更。
                PageUp/PageDown と数字キー 6〜8 も使う）
     マウス     ドラッグで視点を回す。Ctrl を押しながら右ドラッグで物体を引っ張る
 """
@@ -31,6 +31,7 @@ from .joint_mode import JointMode
 from .mode import Mode
 from .paths import SCENES as SCENE_DIR
 from .paths import robot_dir
+from .policy_mode import PolicyMode
 from .quad_mode import QuadMode
 from .scene import load_model
 
@@ -61,6 +62,8 @@ SCENES = [
           robot="franka_emika_panda", mode=ArmMode),
     Scene("go2", "四足ロボット Unitree Go2：四足モード（第4章）",
           robot_dir("unitree_go2") / "scene.xml", mode=QuadMode),
+    Scene("go2rl", "四足ロボット Unitree Go2：方策モード（第5章）",
+          robot_dir("unitree_go2") / "scene.xml", mode=PolicyMode),
 ]
 
 

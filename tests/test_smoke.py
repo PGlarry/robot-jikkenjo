@@ -205,3 +205,55 @@ def test_quad_mode_walks_turns_and_stops(tmp_path, monkeypatch):
     assert len(lab.mode.log) == 1
     lab.mode.close()
     assert (tmp_path / "lab_pushes.csv").exists()
+
+
+@needs_models
+def test_policy_numpy_matches_layers():
+    from jikkenjo.policy import OBS_SIZE, Policy
+    rng = np.random.default_rng(0)
+    weights = {"w0": rng.normal(size=(8, OBS_SIZE)), "b0": rng.normal(size=8),
+               "w1": rng.normal(size=(12, 8)), "b1": rng.normal(size=12)}
+    obs = rng.normal(size=OBS_SIZE)
+    expected = np.clip(weights["w1"] @ np.tanh(weights["w0"] @ obs + weights["b0"])
+                       + weights["b1"], -1, 1)
+    assert np.allclose(Policy(weights)(obs), expected)
+
+
+@needs_models
+def test_walk_env_rhythm_reward_cannot_tell_standing_from_walking():
+    pytest.importorskip("gymnasium")
+    from jikkenjo.walk_env import WalkEnv
+    env = WalkEnv(reward="rhythm", cmd=(0.5, 0.0), push=False, seed=0)
+    obs, _ = env.reset(seed=0)
+    assert obs.shape == env.observation_space.shape
+    total = 0.0
+    for _ in range(175):  # 3.5 秒 = トロット 10 周期
+        obs, reward, terminated, truncated, terms = env.step(np.zeros(12))
+        total += terms["rhythm"]
+    assert not terminated
+    assert abs(total / 175 - 0.6) < 0.02  # 立っているだけで、支持期の割合と同じ点
+
+
+@needs_models
+def test_policy_mode_walks_with_author_policy(tmp_path, monkeypatch):
+    from jikkenjo import keys, quad_mode
+    from jikkenjo.app import Lab
+    from jikkenjo.policy_mode import PolicyMode
+    from jikkenjo.quad import load_go2
+
+    monkeypatch.setattr(quad_mode, "output_dir", lambda chapter: tmp_path)
+    m, _ = load_go2()
+    lab = Lab(m, PolicyMode())
+    for _ in range(60):
+        lab.step_frame()
+    for _ in range(3):
+        lab.handle_key(keys.UP)  # 0.3 m/s
+    for _ in range(60 * 4):
+        lab.step_frame()
+    assert 0.8 < lab.d.qpos[0] < 1.6
+    lab.push(1.5)
+    for _ in range(60 * 4):
+        lab.step_frame()
+    assert len(lab.mode.log) == 1 and not lab.mode.down
+    lab.mode.close()
+    assert (tmp_path / "lab_pushes.csv").exists()

@@ -31,6 +31,7 @@ WATCH = 3.0  # 押してから、この秒数のうちに転んだら「転倒�
 class QuadMode(Mode):
     name = "四足モード"
     track = "base"  # カメラで胴体を追いかける
+    log_folder = "ch04"  # 押した結果の保存先（output/ch04）
     # 画面の幅に収まるよう 2 行に分ける
     help = "Up/Down: speed  Left/Right: turn\n6: stop  7: push strength"
 
@@ -145,7 +146,7 @@ class QuadMode(Mode):
     def close(self):
         if not self.log:
             return
-        path = output_dir("ch04") / "lab_pushes.csv"
+        path = output_dir(self.log_folder) / "lab_pushes.csv"
         with open(path, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=self.log[0].keys())
             writer.writeheader()
