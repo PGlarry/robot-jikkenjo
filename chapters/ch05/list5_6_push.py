@@ -1,13 +1,17 @@
 """リスト5-6　第4章と同じ条件で押して、手書きの歩き方と転倒の回数を比べる。"""
 
 import csv
+import sys
 
 from walk_policy import walk_policy
 
 from jikkenjo.plot import output_dir
 from jikkenjo.policy import AUTHOR_POLICY, Policy
 
-policy = Policy(AUTHOR_POLICY)
+# リスト 5-4 と同じく、方策のファイルを指定して実行できる
+weights = sys.argv[1] if len(sys.argv) > 1 else AUTHOR_POLICY
+print("使う方策:", weights)
+policy = Policy(weights)
 # 第4章のリスト4-8が保存した結果を読む
 with open(output_dir("ch04") / "push_test.csv", encoding="utf-8") as f:
     hand = list(csv.DictReader(f))

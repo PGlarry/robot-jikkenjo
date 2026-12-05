@@ -1,12 +1,15 @@
 """リスト5-4　学習した方策で、いろいろな指令を出して歩かせてみる。"""
 
+import sys
+
 from walk_policy import walk_policy
 
-from jikkenjo.paths import OUTPUT
 from jikkenjo.policy import AUTHOR_POLICY, Policy, wants_ground
 
-OWN = OUTPUT / "ch05" / "swing" / "policy.npz"  # train.py で学習させた方策
-policy = Policy(AUTHOR_POLICY)  # 自分の方策で試すなら Policy(OWN) にする
+# 方策のファイルを指定して実行できる。指定しなければ著者の方策を使う
+weights = sys.argv[1] if len(sys.argv) > 1 else AUTHOR_POLICY
+print("使う方策:", weights)
+policy = Policy(weights)
 
 for vx, wz in [(0.0, 0.0), (0.3, 0.0), (0.5, 0.0), (-0.2, 0.0), (0.0, 1.0)]:
     r = walk_policy(policy, vx=vx, wz=wz, seconds=8)
