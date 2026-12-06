@@ -1,6 +1,8 @@
 # ロボット実験場
 
 書籍『ロボット実験場で作る フィジカルAI入門』（彭剛 著）の配布コードである。
+書籍は Amazon で販売している：[Kindle 版](https://www.amazon.co.jp/dp/B0HV1BVTYB)／[ペーパーバック](https://www.amazon.co.jp/dp/B0HV1PHTFR)
+
 GPU もロボット実機も使わずに、Windows のノートパソコンで次のことを体験できる。
 
 - 単振り子とロボットアームの関節を PD 制御で動かす
