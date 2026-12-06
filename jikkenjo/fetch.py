@@ -1,6 +1,7 @@
 """MuJoCo Menagerie からロボットモデルをダウンロードする。
 
 使い方:  uv run python -m jikkenjo fetch
+        uv run python -m jikkenjo fetch g1   （人形ロボット G1。第4章のコラムで使う）
 
 - 本書と同じ結果になるよう、Menagerie の特定のコミットに固定している。
 - 標準ライブラリだけで動く（git は不要）。
@@ -24,6 +25,11 @@ COMMIT = "526cc497b73413ecd990200b926be9357c6e6b26"
 ROBOTS = {
     "franka_emika_panda": "Franka Emika Panda（7軸アーム、Apache-2.0）",
     "unitree_go2": "Unitree Go2（四足ロボット、BSD-3-Clause）",
+}
+
+# 名前を指定したときだけ取得するロボット: コマンドで使う名前 → (フォルダ名, 説明)
+OPTIONAL = {
+    "g1": ("unitree_g1", "Unitree G1（人形ロボット、BSD-3-Clause）"),
 }
 
 # 本書では使わないファイル（MJX 用の別バージョンと画像）
@@ -73,24 +79,30 @@ def _wanted(path: str) -> bool:
     return not any(w in name for w in SKIP_WORDS) and not name.endswith(SKIP_SUFFIXES)
 
 
-def list_files() -> list[dict]:
+def list_files(robots) -> list[dict]:
     """固定コミットのファイル一覧から、必要なロボットのファイルだけを取り出す。"""
     url = f"https://api.github.com/repos/{REPO}/git/trees/{COMMIT}?recursive=1"
     tree = json.loads(_get(url))
     files = []
     for item in tree["tree"]:
         top = item["path"].split("/", 1)[0]
-        if item["type"] == "blob" and top in ROBOTS and _wanted(item["path"]):
+        if item["type"] == "blob" and top in robots and _wanted(item["path"]):
             files.append(item)
     return files
 
 
-def fetch(force: bool = False) -> int:
+def fetch(force: bool = False, names=()) -> int:
+    """モデルを取得する。names を指定すると、OPTIONAL のロボットだけを取得する。"""
+    unknown = [n for n in names if n not in OPTIONAL]
+    if unknown:
+        print(f"知らない名前です: {', '.join(unknown)}（指定できる名前: {', '.join(OPTIONAL)}）")
+        return 1
+    robots = dict(OPTIONAL[n] for n in names) if names else ROBOTS
     socket.getaddrinfo = _ipv4_first
     print(f"MuJoCo Menagerie（コミット {COMMIT[:7]}）からモデルを取得します")
     print(f"保存先: {MENAGERIE}")
     try:
-        files = list_files()
+        files = list_files(robots)
     except NETWORK_ERRORS as e:
         print(f"ファイル一覧を取得できませんでした: {e}")
         print("ネットワーク接続を確認して、もう一度実行してください。")
@@ -119,11 +131,12 @@ def fetch(force: bool = False) -> int:
 
     (MENAGERIE / "COMMIT").write_text(COMMIT + "\n", encoding="utf-8")
     print(f"完了: 新規 {done} 件、取得済み {skipped} 件")
-    for name, desc in ROBOTS.items():
+    for name, desc in robots.items():
         print(f"  {name}: {desc}")
     print("各モデルのライセンスは、それぞれのフォルダの LICENSE を参照してください。")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(fetch(force="--force" in sys.argv))
+    args = sys.argv[1:]
+    sys.exit(fetch(force="--force" in args, names=[a for a in args if not a.startswith("--")]))

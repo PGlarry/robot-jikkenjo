@@ -4,6 +4,7 @@
     uv run python -m jikkenjo go2        シーンを直接指定して起動する
     uv run python -m jikkenjo doctor     環境をチェックする
     uv run python -m jikkenjo fetch      ロボットモデルをダウンロードする
+    uv run python -m jikkenjo fetch g1   人形ロボット G1 のモデルも取得する（第4章のコラム）
 """
 
 import sys
@@ -19,7 +20,8 @@ def main() -> int:
         return doctor()
     if args and args[0] == "fetch":
         from .fetch import fetch
-        return fetch(force="--force" in args)
+        names = [a for a in args[1:] if not a.startswith("--")]
+        return fetch(force="--force" in args, names=names)
     from .app import main as lab
     return lab(args)
 
